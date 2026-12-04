@@ -1,3 +1,4 @@
+import { makeRequestRules } from '../../requestRules';
 import {
   getBrowserStorageValue,
   setBrowserStorageValue,
@@ -25,6 +26,15 @@ import { CONTEXT_MENU_ITEM_ID, getRuntimeMessages } from './constants';
 import { isFirefox, isICloudHostname } from '../../browserUtils';
 import { resolveLanguage } from '../../languages';
 import { RUNTIME_MESSAGES } from '../../runtimeMessages';
+
+// The extension origin varies between unpacked installs and Firefox profiles.
+const installRequestRules = () =>
+  browser.declarativeNetRequest.updateDynamicRules({
+    removeRuleIds: [1, 2],
+    addRules: makeRequestRules(new URL(browser.runtime.getURL('/')).hostname),
+  });
+let requestRulesReady = installRequestRules();
+requestRulesReady.catch(console.error);
 
 const constructClient = async (): Promise<ICloudClient> => {
   const clientState = await resolveClientState();
@@ -121,6 +131,10 @@ const syncAuthFromCookies = (options?: {
   }
 
   syncAuthInFlight = (async () => {
+    // Retry registration if the browser was temporarily unable to install the rules.
+    await requestRulesReady.catch(
+      () => (requestRulesReady = installRequestRules())
+    );
     const existing = await getBrowserStorageValue('clientState');
     const client = await authenticateWithExistingCookies(
       options?.setupUrl ?? existing?.setupUrl

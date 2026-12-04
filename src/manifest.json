@@ -15,15 +15,6 @@
     }
   ],
   "options_page": "options.html",
-  "declarative_net_request": {
-    "rule_resources": [
-      {
-        "id": "icloud_com_simulation_headers",
-        "enabled": true,
-        "path": "rules.json"
-      }
-    ]
-  },
   "permissions": [
     "declarativeNetRequest",
     "storage",
