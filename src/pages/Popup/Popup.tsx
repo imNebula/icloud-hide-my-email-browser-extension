@@ -1140,6 +1140,16 @@ const transitionToNextStateElement = (
   }
 };
 
+const retrySession: Record<LanguageCode, string> = {
+  'en-US': 'Couldn’t verify your iCloud session. Retry',
+  de: 'iCloud-Sitzung konnte nicht geprüft werden. Erneut versuchen',
+  'zh-CN': '无法验证 iCloud 会话。重试',
+  'zh-TW': '無法驗證 iCloud 工作階段。重試',
+  ja: 'iCloud セッションを確認できません。再試行',
+  ko: 'iCloud 세션을 확인할 수 없습니다. 다시 시도',
+  fr: 'Session iCloud impossible à vérifier. Réessayer',
+  es: 'No se pudo verificar la sesión de iCloud. Reintentar',
+};
 const Popup = () => {
   const [savedLanguage, setLanguage, isLanguageLoading] =
     useBrowserStorageState('language', undefined);
@@ -1161,6 +1171,7 @@ const Popup = () => {
     useBrowserStorageState('clientState', undefined);
   const [clientAuthStateSynced, setClientAuthStateSynced] = useState(false);
 
+  const [syncFailed, setSyncFailed] = useState(false);
   const client = useMemo(
     () => (clientState ? constructClient(clientState) : undefined),
     [clientState]
@@ -1178,7 +1189,9 @@ const Popup = () => {
         data: { deauthOnFailure: true } as SyncAuthRequestData,
       })) as SyncAuthResponseData | undefined;
 
-      if (result?.authenticated && result.clientState) {
+      if (!result || (result.authenticated && !result.clientState))
+        throw new Error('Incomplete session check');
+      if (result.authenticated && result.clientState) {
         setClientState(result.clientState);
         setState((prevState) =>
           prevState === PopupState.SignedOut
@@ -1195,12 +1208,13 @@ const Popup = () => {
     };
 
     if (!isClientStateLoading && !isLanguageLoading && !clientAuthStateSynced) {
-      syncClientAuthState();
+      if (!syncFailed) syncClientAuthState().catch(() => setSyncFailed(true));
     }
   }, [
     setState,
     setClientState,
     clientAuthStateSynced,
+    syncFailed,
     isClientStateLoading,
     isLanguageLoading,
     language,
@@ -1220,7 +1234,14 @@ const Popup = () => {
   return (
     <LanguageContext.Provider value={languageContextValue}>
       <div className="hme-app w-full p-3">
-        {isLoading ? (
+        {syncFailed ? (
+          <button
+            className="hme-btn hme-btn--ghost"
+            onClick={() => setSyncFailed(false)}
+          >
+            {retrySession[language]}
+          </button>
+        ) : isLoading ? (
           <Spinner />
         ) : (
           transitionToNextStateElement(

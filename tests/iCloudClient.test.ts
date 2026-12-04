@@ -132,3 +132,38 @@ test('authenticateWithExistingCookies falls back from global to CN setup URL', a
     }
   );
 });
+
+test('a service outage plus a rejected regional fallback is inconclusive', async () => {
+  await withMockFetch(
+    async (input) =>
+      mockJsonResponse(
+        {},
+        false,
+        String(input).startsWith(DEFAULT_SETUP_URL) ? 503 : 401
+      ),
+    async () => {
+      await assert.rejects(
+        authenticateWithExistingCookies(),
+        UnsuccessfulRequestError
+      );
+    }
+  );
+});
+
+test('rejected sessions on both endpoints resolve as signed out', async () => {
+  await withMockFetch(
+    async () => mockJsonResponse({}, false, 401),
+    async () => {
+      assert.equal(await authenticateWithExistingCookies(), undefined);
+    }
+  );
+});
+
+test('an incomplete successful validation preserves uncertainty', async () => {
+  await withMockFetch(
+    async () => mockJsonResponse({}),
+    async () => {
+      await assert.rejects(authenticateWithExistingCookies(), /Incomplete/);
+    }
+  );
+});

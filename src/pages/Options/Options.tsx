@@ -86,7 +86,10 @@ const SelectFwdToForm = () => {
     };
 
     if (!isClientStateLoading) {
-      fetchHmeList();
+      fetchHmeList().catch((error) => {
+        setListHmeError(String(error));
+        setIsFetching(false);
+      });
     }
   }, [setClientState, clientState?.setupUrl, isClientStateLoading]);
 

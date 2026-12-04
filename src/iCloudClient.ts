@@ -1,4 +1,8 @@
-export class UnsuccessfulRequestError extends Error {}
+export class UnsuccessfulRequestError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
 
 type ServiceName = 'premiummailsettings';
 
@@ -16,6 +20,7 @@ class ICloudClient {
     method: 'GET' | 'POST',
     url: string,
     options: {
+      signal?: AbortSignal;
       headers?: Record<string, string>;
       data?: Record<string, unknown>;
     } = {}
@@ -26,12 +31,14 @@ class ICloudClient {
       method,
       headers,
       credentials: 'include',
+      signal: options.signal,
       body: data !== undefined ? JSON.stringify(data) : undefined,
     });
 
     if (!response.ok) {
       throw new UnsuccessfulRequestError(
-        `Request to ${method} ${url} failed with status code ${response.status}`
+        `Request to ${method} ${url} failed with status code ${response.status}`,
+        response.status
       );
     }
 
@@ -49,22 +56,28 @@ class ICloudClient {
     try {
       await this.validateToken();
       return true;
-    } catch {
-      return false;
+    } catch (error) {
+      if (
+        error instanceof UnsuccessfulRequestError &&
+        [401, 421].includes(error.status)
+      )
+        return false;
+      throw error;
     }
   }
 
   public async validateToken(): Promise<void> {
     const { webservices } = (await this.request(
       'POST',
-      `${this.setupUrl}/validate`
+      `${this.setupUrl}/validate`,
+      { signal: AbortSignal.timeout(8000) }
     )) as {
       webservices: ICloudClient['webservices'];
     };
 
-    if (webservices) {
-      this.webservices = webservices;
-    }
+    if (!webservices?.premiummailsettings?.url)
+      throw new Error('Incomplete iCloud validation response');
+    this.webservices = webservices;
   }
 
   public async signOut(
@@ -250,13 +263,17 @@ export async function authenticateWithExistingCookies(
     ),
   ];
 
+  let lastError: Error | undefined;
   for (const setupUrl of setupUrls) {
     const client = new ICloudClient(setupUrl);
-    if (await client.isAuthenticated()) {
-      return client;
+    try {
+      if (await client.isAuthenticated()) return client;
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error(String(error));
     }
   }
 
+  if (lastError) throw lastError;
   return undefined;
 }
 

@@ -38,8 +38,10 @@ const constructClient = async (): Promise<ICloudClient> => {
 };
 
 const performDeauthSideEffects = async () => {
-  setBrowserStorageValue('popupState', DEFAULT_STORE.popupState);
-  setBrowserStorageValue('clientState', DEFAULT_STORE.clientState);
+  await Promise.all([
+    setBrowserStorageValue('popupState', DEFAULT_STORE.popupState),
+    setBrowserStorageValue('clientState', DEFAULT_STORE.clientState),
+  ]);
 
   const copy = await getRuntimeMessages();
 
@@ -57,7 +59,7 @@ const performAuthSideEffects = async (
 ) => {
   const { notification = false } = options;
 
-  setBrowserStorageValue('clientState', {
+  await setBrowserStorageValue('clientState', {
     setupUrl: client.setupUrl,
     webservices: client.webservices,
   });
@@ -161,7 +163,7 @@ const constructAuthenticatedClient = async (): Promise<
   const existing = await resolveClientState();
   if (existing) {
     const client = new ICloudClient(existing.setupUrl, existing.webservices);
-    if (await client.isAuthenticated()) {
+    if (await client.isAuthenticated().catch(() => false)) {
       return client;
     }
   }
@@ -198,13 +200,12 @@ browser.runtime.onMessage.addListener(async (uncastedMessage: unknown) => {
 
         const elementId = message.data;
 
-        const client = await constructAuthenticatedClient();
-        if (!client) {
-          await deauthCallback();
-          break;
-        }
-
         try {
+          const client = await constructAuthenticatedClient();
+          if (!client) {
+            await deauthCallback();
+            break;
+          }
           const pms = new PremiumMailSettings(client);
           const hme = await pms.generateHme();
           await sendMessageToTab(MessageType.GenerateResponse, {
@@ -223,12 +224,13 @@ browser.runtime.onMessage.addListener(async (uncastedMessage: unknown) => {
       {
         const { hme, label, elementId } =
           message.data as ReservationRequestData;
-        const client = await constructClient();
+
         // Given that the reservation step happens shortly after
         // the generation step, it is safe to assume that the client's
         // auth state has been recently validated. Hence, we are
         // skipping token validation.
         try {
+          const client = await constructClient();
           const pms = new PremiumMailSettings(client);
           await pms.reserveHme(hme, label);
           await sendMessageToTab(MessageType.ReservationResponse, {
@@ -292,8 +294,10 @@ const setupContextMenu = async () => {
         visible: options.autofill.contextMenu,
       },
       async () => {
-        const isAuthenticated = await syncAuthFromCookies();
-        if (!isAuthenticated) {
+        const isAuthenticated = await syncAuthFromCookies().catch(
+          () => undefined
+        );
+        if (isAuthenticated === false) {
           await performDeauthSideEffects();
         }
       }
@@ -373,21 +377,21 @@ browser.contextMenus.onClicked.addListener(async (info, tab) => {
   const serializedUrl = info.pageUrl || tab?.url;
   const hostname = serializedUrl ? new URL(serializedUrl).hostname : '';
 
-  const client = await constructAuthenticatedClient();
-  if (!client) {
-    sendMessageToTab(
-      MessageType.ActiveInputElementWrite,
-      {
-        text: copy.signedOutCta,
-        copyToClipboard: false,
-      } as ActiveInputElementWriteData,
-      tab
-    );
-    await performDeauthSideEffects();
-    return;
-  }
-
   try {
+    const client = await constructAuthenticatedClient();
+    if (!client) {
+      sendMessageToTab(
+        MessageType.ActiveInputElementWrite,
+        {
+          text: copy.signedOutCta,
+          copyToClipboard: false,
+        } as ActiveInputElementWriteData,
+        tab
+      );
+      await performDeauthSideEffects();
+      return;
+    }
+
     const pms = new PremiumMailSettings(client);
     const hme = await pms.generateHme();
     await pms.reserveHme(hme, hostname);
@@ -435,7 +439,9 @@ browser.webRequest.onResponseStarted.addListener(
     }
 
     const setupUrl = parseSetupUrlFromRequestUrl(url);
-    await syncAuthFromCookies({ setupUrl, notification: true });
+    await syncAuthFromCookies({ setupUrl, notification: true }).catch(
+      console.debug
+    );
   },
   {
     urls: ICLOUD_AUTH_REQUEST_URLS,
@@ -495,7 +501,7 @@ browser.runtime.onInstalled.addListener(
       await syncAuthFromCookies({
         notification: true,
         deauthOnFailure: true,
-      });
+      }).catch(console.debug);
     }
   }
 );
@@ -507,7 +513,7 @@ browser.runtime.onStartup.addListener(() => {
 void (async () => {
   const clientState = await getBrowserStorageValue('clientState');
   if (clientState === undefined) {
-    await syncAuthFromCookies({ notification: true });
+    await syncAuthFromCookies({ notification: true }).catch(console.debug);
   }
 })();
 
